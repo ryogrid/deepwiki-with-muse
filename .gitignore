@@ -1,0 +1,17 @@
+# Python
+venv/
+__pycache__/
+*.egg-info/
+*.pyc
+
+# dwwm runtime state and generated output
+**/.dwwm/
+/wiki/
+/wiki-output/
+*-run.log
+
+node_modules/
+.serena/
+
+# Claude Code agent worktrees
+.claude/
