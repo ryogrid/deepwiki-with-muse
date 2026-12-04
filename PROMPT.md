@@ -45,6 +45,11 @@ Copy one of the templates below into the chat and fill in the fields.
   inside the target repository, and it is the only line you may need
   to edit: change it if you want the wiki somewhere else in the
   repository.
+- **Optional requests**: each template also has an **Optional:** line.
+  Leave it empty if you have nothing to add; anything you write there
+  is passed to Muse as additional instructions for the run — for
+  example, the plan will leave any folders you exclude out of the
+  wiki.
 - **Delivery is by push**: Muse first writes the results (Markdown
   pages plus a `.dwwm/` state directory) into the `deepwiki` directory
   of its working copy of the target repository — that local write is
@@ -74,6 +79,9 @@ access to it) and generate the wiki there.
 - Target repository: <https://github.com/OWNER/REPO>
 - Output: deepwiki
 - Language: <en|ja>
+- Optional: <anything else you want Muse to take into account — for
+  example folders to exclude, or limiting the wiki to specific
+  folders; leave empty if none>
 - Run the full pipeline (scan → plan → generate → verify) and keep
   driving the task-packet loop with subagents until it finishes.
 - Report the final page count and any pages that failed.
@@ -98,6 +106,9 @@ access to it) and update the wiki there.
 
 - Target repository: <https://github.com/OWNER/REPO>
 - Output: deepwiki
+- Optional: <anything else you want Muse to take into account — for
+  example folders to exclude, or limiting the wiki to specific
+  folders; leave empty if none>
 - Run the incremental update (only pages affected by changes since the
   last generation are refreshed; new code gets new pages).
 - Keep driving the task-packet loop with subagents until it finishes.
@@ -127,6 +138,9 @@ access to it) and check the wiki there.
 
 - Target repository: <https://github.com/OWNER/REPO>
 - Output: deepwiki
+- Optional: <anything else you want Muse to take into account — for
+  example folders to exclude, or limiting the wiki to specific
+  folders; leave empty if none>
 - Report any problems you find. Do not regenerate anything.
 ```
 
