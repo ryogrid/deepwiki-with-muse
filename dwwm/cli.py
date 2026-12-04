@@ -29,6 +29,19 @@ def _common(p: argparse.ArgumentParser) -> None:
                         "Switching an existing wiki translates its pages")
 
 
+def _close_store(db) -> None:
+    """Close the state store at a command's teardown boundary. Closing
+    rewrites the wiki.db.b64 sidecar; a failure there (e.g. a read-only
+    checkout) must not mask the command's own result — least of all
+    the exit-3 tasks-pending contract, whose JSON is already printed —
+    so it degrades to a stderr warning and the exit code stands."""
+    try:
+        db.close()
+    except Exception as e:
+        print(f"warning: could not save the wiki state sidecar "
+              f"({dbm.SIDECAR_FILE}): {e}", file=sys.stderr)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         prog="dwwm",
@@ -98,12 +111,15 @@ def main(argv=None) -> int:
     if args.cmd == "tasks":
         out = Path(args.out).resolve()
         db = dbm.open_db(out)
-        if args.clear_stale:
-            n = tasks.clear_unconsumed(db, out)
-            print(json.dumps({"cleared": n}))
-        else:
-            print(json.dumps(
-                {"tasks": tasks.pending_summaries(db, out)}, indent=2))
+        try:
+            if args.clear_stale:
+                n = tasks.clear_unconsumed(db, out)
+                print(json.dumps({"cleared": n}))
+            else:
+                print(json.dumps(
+                    {"tasks": tasks.pending_summaries(db, out)}, indent=2))
+        finally:
+            _close_store(db)
         return 0
 
     out = Path(args.out).resolve()
@@ -117,6 +133,7 @@ def main(argv=None) -> int:
         err = gitutil.ensure_clone(args.repo, clone)
         if err:
             print(f"error: {err}", file=sys.stderr)
+            db.close()
             return 2
         repo = clone
         repo_label = gitutil.url_repo_name(args.repo)
@@ -133,6 +150,7 @@ def main(argv=None) -> int:
         print(f"error: recorded wiki language {lang!r} is not supported "
               f"(choices: {', '.join(sorted(planner.LANG_NAMES))}); "
               "pass --lang explicitly", file=sys.stderr)
+        db.close()
         return 2
 
     # Commands that may issue task packets.
@@ -163,6 +181,7 @@ def main(argv=None) -> int:
             if not sha:
                 print(f"error: --at {args.at!r} does not resolve to a "
                       "commit", file=sys.stderr)
+                db.close()
                 return 2
         elif resuming and dbm.get_state(db, "pinned_sha"):
             sha = dbm.get_state(db, "pinned_sha")
@@ -340,11 +359,19 @@ def main(argv=None) -> int:
     finally:
         if pinned_sha and not keep_worktree:
             gitutil.remove_worktree(repo, worktree_path)
-
-    dbm.record_run(db, args.cmd, time.strftime("%Y-%m-%dT%H:%M:%SZ",
-                   time.gmtime(t0)),
-                   time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                   {"args": vars(args), "rc": rc})
+        # Teardown bookkeeping runs even when the command body raised
+        # unexpectedly; the nested finally keeps a record_run failure
+        # from skipping the close, and the close itself degrades to a
+        # warning rather than masking the command's exit code.
+        try:
+            dbm.record_run(db, args.cmd,
+                           time.strftime("%Y-%m-%dT%H:%M:%SZ",
+                                         time.gmtime(t0)),
+                           time.strftime("%Y-%m-%dT%H:%M:%SZ",
+                                         time.gmtime()),
+                           {"args": vars(args), "rc": rc})
+        finally:
+            _close_store(db)  # closing rewrites the wiki.db.b64 sidecar
     return rc
 
 

@@ -52,12 +52,17 @@ GitHub 上の対象リポジトリへ push することで届けられます。M
   このローカル書き出しは中間段階にすぎません。生成が完了したら、
   Muse はその `deepwiki` ディレクトリをコミットし、GitHub 上の対象
   リポジトリへ push します。あなたが受け取るのは、その push された
-  コピーです。
+  コピーです。`.dwwm/` 状態ディレクトリには Wiki の状態データ
+  ベースも含まれ、リポジトリ内では `.dwwm/wiki.db.b64` として受け
+  渡されます。ドライバが自動で処理します: Wiki を開く際にサイド
+  カーから `wiki.db` を復元し、実行が終わるたびに再エンコード
+  します。そのため、push されたコピーは次の更新に必要な完全な
+  状態を含んでいます。
 
 ## Wiki を生成する
 
 ```
-<https://github.com/OWNER/REPO> の Wiki を、deepwiki-with-muse を
+下記に挙げたリポジトリの Wiki を、deepwiki-with-muse を
 使って生成してください。
 
 ステップ 1 — ツールを取得する:
@@ -82,7 +87,7 @@ https://github.com/ryogrid/deepwiki-with-muse を自身のワーク
 ## 既存の Wiki を更新する
 
 ```
-<https://github.com/OWNER/REPO> の Wiki を、deepwiki-with-muse を
+下記に挙げたリポジトリの Wiki を、deepwiki-with-muse を
 使って更新してください。
 
 ステップ 1 — ツールを取得する:
@@ -113,7 +118,7 @@ https://github.com/ryogrid/deepwiki-with-muse を自身のワーク
 ## 検証だけを行う
 
 ```
-<https://github.com/OWNER/REPO> の Wiki を、deepwiki-with-muse で
+下記に挙げたリポジトリの Wiki を、deepwiki-with-muse で
 検証してください。
 
 ステップ 1 — ツールを取得する:

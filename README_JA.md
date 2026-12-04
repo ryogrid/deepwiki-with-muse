@@ -224,12 +224,20 @@ deepwiki/
 ├── 2-Core-Architecture/
 │   ├── 2.1-Parser.md        # リーフページ(sequence/flow 図)
 │   └── ...
-└── .dwwm/                   # 状態: wiki.db, structure.json, tasks/, logs/, progress.json
+└── .dwwm/                   # 状態: wiki.db, wiki.db.b64, structure.json, tasks/, logs/, progress.json
 ```
 
 これは Muse が対象リポジトリへコミットするツリーです(デフォルトは
 `deepwiki/` 以下で、インデックスからは自動で除外されます)。GitHub 上で
 そのまま表示されます。
+
+**状態の受け渡し:** Wiki の状態データベースも、この受け渡しツリーの
+一部です。状態 DB はリポジトリ内では `.dwwm/wiki.db.b64`(SQLite 状態
+DB を Base64 テキスト化したもの)として保持され、ドライバが自動で
+処理します: Wiki を開く際、サイドカーしか無ければそこから `wiki.db`
+を復元し、実行が終わるたびに最終状態からサイドカーを再エンコード
+します。したがって、受け渡された Wiki は常に完全な状態を含んで
+おり、次の差分 `update` にそのまま使えます。
 
 ## 出力言語
 

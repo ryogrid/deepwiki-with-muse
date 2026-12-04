@@ -215,12 +215,21 @@ deepwiki/
 ├── 2-Core-Architecture/
 │   ├── 2.1-Parser.md        # leaf page (sequence/flow diagram)
 │   └── ...
-└── .dwwm/                   # state: wiki.db, structure.json, tasks/, logs/, progress.json
+└── .dwwm/                   # state: wiki.db, wiki.db.b64, structure.json, tasks/, logs/, progress.json
 ```
 
 This is the tree Muse commits into the target repository (under
 `deepwiki/` by default, where it is excluded from indexing
 automatically), and it renders on GitHub as-is.
+
+**State delivery:** the wiki state database is part of this
+delivered tree. It is carried inside the repository as
+`.dwwm/wiki.db.b64` — a Base64 text encoding of the SQLite state
+DB — and the driver handles it automatically: opening a wiki
+restores `wiki.db` from the sidecar whenever only the sidecar is
+present, and every finished run re-encodes the sidecar from the
+final state. A delivered wiki therefore always includes its
+complete state, ready for the next incremental `update`.
 
 ## Output language
 

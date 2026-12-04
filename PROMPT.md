@@ -50,12 +50,17 @@ Copy one of the templates below into the chat and fill in the fields.
   of its working copy of the target repository — that local write is
   only staging. When generation finishes, Muse commits that
   `deepwiki` directory and pushes it to the target repository on
-  GitHub; the pushed copy is what you receive.
+  GitHub; the pushed copy is what you receive. The `.dwwm/` state
+  directory includes the wiki state database, delivered inside the
+  repository as `.dwwm/wiki.db.b64`: the driver automatically
+  restores `wiki.db` from it when opening the wiki and re-encodes it
+  when a run finishes, so the pushed copy carries the complete state
+  for the next update.
 
 ## Generate a wiki
 
 ```
-Please generate a wiki for <https://github.com/OWNER/REPO> using
+Please generate a wiki for the repository listed below using
 deepwiki-with-muse.
 
 Step 1 — Get the tool: clone
@@ -80,7 +85,7 @@ access to it) and generate the wiki there.
 ## Update an existing wiki
 
 ```
-Please update the wiki for <https://github.com/OWNER/REPO> using
+Please update the wiki for the repository listed below using
 deepwiki-with-muse.
 
 Step 1 — Get the tool: clone
@@ -109,7 +114,7 @@ to match.)
 ## Verify only
 
 ```
-Please verify the wiki for <https://github.com/OWNER/REPO> with
+Please verify the wiki for the repository listed below with
 deepwiki-with-muse.
 
 Step 1 — Get the tool: clone
