@@ -49,7 +49,8 @@ Copy one of the templates below into the chat and fill in the fields.
   Leave it empty if you have nothing to add; anything you write there
   is passed to Muse as additional instructions for the run — for
   example, the plan will leave any folders you exclude out of the
-  wiki.
+  wiki. If you limit the wiki to specific folders or files, Muse passes
+  them to the driver as `--include`, and later updates keep to them.
 - **Delivery is by push**: Muse first writes the results (Markdown
   pages plus a `.dwwm/` state directory) into the `deepwiki` directory
   of its working copy of the target repository — that local write is

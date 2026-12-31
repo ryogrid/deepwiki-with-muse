@@ -3,12 +3,13 @@ tasks"""
 
 import argparse
 import json
+import sqlite3
 import sys
 import time
 from pathlib import Path
 
 from . import db as dbm, generator, gitutil, indexer, mermaid, \
-    planner, tasks, updater, verify
+    planner, scope, tasks, updater, verify
 
 
 def _common(p: argparse.ArgumentParser) -> None:
@@ -29,6 +30,15 @@ def _common(p: argparse.ArgumentParser) -> None:
                         "Switching an existing wiki translates its pages")
 
 
+def _include_arg(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--include", action="append", default=None,
+                   metavar="PATH",
+                   help="limit the wiki to this file or directory, relative "
+                        "to the repository root (repeatable). Remembered: "
+                        "later commands keep the scope. `--include .` goes "
+                        "back to the whole repository")
+
+
 def _close_store(db) -> None:
     """Close the state store at a command's teardown boundary. Closing
     rewrites the wiki.db.b64 sidecar; a failure there (e.g. a read-only
@@ -42,6 +52,19 @@ def _close_store(db) -> None:
               f"({dbm.SIDECAR_FILE}): {e}", file=sys.stderr)
 
 
+def _scan(repo: Path, out: Path, db, args) -> dict:
+    """Index `repo` for a command that takes --include, and queue the pages
+    of an existing wiki that a scope given there leaves outside."""
+    res = indexer.scan(repo, db, out_dir=out, excludes=set(args.exclude),
+                       includes=args.include)
+    if args.include is not None:
+        queued = scope.apply_change(db, out, args.include)
+        if queued:
+            print(f"scope: {len(queued)} page(s) name files outside "
+                  "--include -> pending")
+    return res
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         prog="dwwm",
@@ -53,6 +76,7 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("scan", help="index the repository into the state DB")
     _common(p)
+    _include_arg(p)
 
     p = sub.add_parser("plan", help="produce the page tree (structure.json)")
     _common(p)
@@ -83,6 +107,7 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("run", help="full pipeline: scan+plan+generate+verify")
     _common(p)
+    _include_arg(p)
     p.add_argument("--max-pages", type=int, default=planner.MAX_PAGES_DEFAULT,
                    help="breadth-first cap on pages generated (0 = unlimited)")
     p.add_argument("--dry-run", action="store_true")
@@ -121,6 +146,15 @@ def main(argv=None) -> int:
         finally:
             _close_store(db)
         return 0
+
+    dry = getattr(args, "dry_run", False)
+    include = getattr(args, "include", None)
+    if include is not None:
+        try:
+            include = args.include = scope.normalize(include)
+        except scope.ScopeError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
 
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -174,6 +208,20 @@ def main(argv=None) -> int:
     resuming = any(dbm.get_state(db, k) for k in
                    ("plan_flow", "gen_flow", "triage_flow", "run_flow",
                     "update_flow")) or bool(tasks.pending_summaries(db, out))
+    if include is not None and include != scope.saved(db) and not dry:
+        # Only a new `run` can change the scope of an existing wiki: it
+        # re-plans the page tree and queues the pages left outside.
+        err = None
+        if resuming:
+            err = ("a command is still in progress with another --include "
+                   "scope; finish it, or drop it with `dwwm tasks "
+                   "--clear-stale`")
+        elif args.cmd == "scan" and dbm.all_pages(db):
+            err = "use `run --include` to change the scope of an existing wiki"
+        if err:
+            print(f"error: {err}", file=sys.stderr)
+            db.close()
+            return 2
     if args.cmd in {"scan", "plan", "generate", "update", "run"} \
             and not getattr(args, "dry_run", False):
         if args.at:
@@ -207,8 +255,7 @@ def main(argv=None) -> int:
 
     try:
         if args.cmd == "scan":
-            res = indexer.scan(work_repo, db, out_dir=out,
-                               excludes=set(args.exclude))
+            res = _scan(work_repo, out, db, args)
             print(json.dumps(res, indent=2))
 
         elif args.cmd == "plan":
@@ -217,8 +264,8 @@ def main(argv=None) -> int:
             print(f"structure: {n} pages -> {out}/.dwwm/structure.json")
 
         elif args.cmd in ("generate", "run"):
+            gen_db = db
             if args.cmd == "run":
-                dry = getattr(args, "dry_run", False)
                 existing = db.execute(
                     "SELECT 1 FROM pages LIMIT 1").fetchone() is not None
                 run_flow = planner._load_flow(db, "run_flow") or {}
@@ -226,12 +273,16 @@ def main(argv=None) -> int:
                     # Dry-run is free of packets: preview the existing
                     # plan, or a deterministic fallback on a fresh OUT,
                     # instead of a planning packet (which moves files).
-                    res = indexer.scan(work_repo, db, out_dir=out,
-                                       excludes=set(args.exclude))
+                    if include is not None:
+                        # Previewing a scope must not save it.
+                        gen_db = sqlite3.connect(":memory:")
+                        db.backup(gen_db)
+                    res = _scan(work_repo, out, gen_db, args)
                     print(f"scan: {res['files']} files @ {res['sha'][:12]}")
                     if not existing:
                         planner.apply_structure(
-                            db, planner.fallback_plan(db, lang), lang)
+                            gen_db, planner.fallback_plan(gen_db, lang),
+                            lang)
                         print("plan: fallback (dry-run, no task packet)")
                 elif run_flow.get("stage") != "generate":
                     if not run_flow:
@@ -240,8 +291,7 @@ def main(argv=None) -> int:
                         # a packet stop (exit 3) rescans nothing, so the
                         # evidence must live in the state table.
                         before = updater._files_snapshot(db)
-                        res = indexer.scan(work_repo, db, out_dir=out,
-                                           excludes=set(args.exclude))
+                        res = _scan(work_repo, out, db, args)
                         print(f"scan: {res['files']} files "
                               f"@ {res['sha'][:12]}")
                         changes = updater._merge_changes(
@@ -250,7 +300,7 @@ def main(argv=None) -> int:
                             updater.detect_changes(
                                 db, work_repo, before,
                                 updater._files_snapshot(db), out_dir=out),
-                            updater._files_snapshot(db))
+                            updater._files_snapshot(db), scope.saved(db))
                         dbm.set_state(db, "pending_changes",
                                       json.dumps(changes))
                         planner._save_flow(db, "run_flow",
@@ -298,9 +348,11 @@ def main(argv=None) -> int:
                     "UPDATE pages SET status='pending', attempts=0")
                 db.commit()
             stats = generator.generate(
-                work_repo, out, db,
+                work_repo, out, gen_db,
                 max_pages=getattr(args, "max_pages") or None,
                 dry_run=getattr(args, "dry_run", False), lang=lang)
+            if gen_db is not db:
+                gen_db.close()
             if stats.get("dry_run"):
                 print("queue:", *stats["queue"], sep="\n  ")
             else:
@@ -353,7 +405,7 @@ def main(argv=None) -> int:
         print(json.dumps({"status": "tasks-pending",
                           "tasks": tp.packets}, indent=2))
         rc = tasks.EXIT_PENDING
-    except planner.PlanError as e:
+    except (planner.PlanError, scope.ScopeError) as e:
         print(f"error: {e}", file=sys.stderr)
         rc = 2
     finally:

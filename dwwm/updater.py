@@ -26,7 +26,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from . import db as dbm, gitutil, indexer, planner, tasks
+from . import db as dbm, gitutil, indexer, planner, scope, tasks
 
 # Languages whose files never create new pages on their own (they can still
 # dirty pages that list them as sources).
@@ -103,21 +103,26 @@ def detect_changes(db: sqlite3.Connection, repo: str | Path,
                 deleted.add(p)
     # Test files are excluded by the scan, so an index built before that
     # rule would otherwise report every one of them as deleted.
-    tests = {p for p in changed | added | deleted if indexer.is_test_file(p)}
-    changed, added, deleted = changed - tests, added - tests, deleted - tests
+    # The same goes for files outside the source scope after it narrowed.
+    includes = scope.saved(db)
+    skip = {p for p in changed | added | deleted
+            if indexer.is_test_file(p) or not scope.contains(p, includes)}
+    changed, added, deleted = changed - skip, added - skip, deleted - skip
     return {"changed": sorted(changed - added), "added": sorted(added),
             "deleted": sorted(deleted - set(after))}
 
 
 def _merge_changes(pending: dict | None, new: dict,
-                   after: dict[str, tuple]) -> dict:
+                   after: dict[str, tuple], includes=()) -> dict:
     """Union a persisted (not yet materialized) change set with the new one,
-    re-classifying each path against the current index."""
+    re-classifying each path against the current index. Paths outside the
+    source scope `includes` are dropped."""
     allp: dict[str, str] = {}
     for src in (pending or {}), new:
         for kind in ("changed", "added", "deleted"):
             for p in src.get(kind, []):
-                if indexer.is_test_file(p):
+                if indexer.is_test_file(p) \
+                        or not scope.contains(p, includes):
                     continue
                 # 'added' wins over 'changed' (still new to the wiki).
                 if allp.get(p) != "added":
@@ -397,7 +402,8 @@ def triage(repo: Path, out_dir: Path, db: sqlite3.Connection,
         "uncovered": _bullets(dirty["uncovered"]),
         "catalog": _catalog(db),
     }
-    prompt = planner.render_template("update_triage.md", ctx, lang)
+    prompt = planner.render_template("update_triage.md", ctx, lang) \
+        + planner.scope_rule(db, lang)
     if attempt > 1:
         prompt += ("\n\n## Previous attempt was invalid\n\n"
                    + "\n".join(f"- {e}" for e in flow["errs"])
@@ -624,16 +630,18 @@ def update(repo: str | Path, out_dir: str | Path, db: sqlite3.Connection,
         fresh = detect_changes(db, repo, before, after, out_dir=out_dir,
                                trust_index=trust)
         changes = _merge_changes(_load_json_state(db, "pending_changes", None),
-                                 fresh, after)
+                                 fresh, after, scope.saved(db))
         # Persist before any agent call: an aborted triage loses nothing.
         if not _changes_empty(changes):
             dbm.set_state(db, "pending_changes", json.dumps(changes))
         dbm.set_state(db, "changes_captured_sha", scan_res["sha"])
         feedback_state: dict = _load_json_state(db, "pending_feedback", {})
-        for fb in feedback_state.values():  # may predate the test-file rule
+        # May predate the test-file rule or the current source scope.
+        for fb in feedback_state.values():
             if isinstance(fb, dict) and isinstance(fb.get("files"), list):
                 fb["files"] = [f for f in fb["files"]
-                               if not indexer.is_test_file(f)]
+                               if not indexer.is_test_file(f)
+                               and scope.contains(f, scope.saved(db))]
 
         leftover = {r[0] for r in db.execute(
             "SELECT id FROM pages WHERE status!='done'")}

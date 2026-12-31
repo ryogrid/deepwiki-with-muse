@@ -17,7 +17,7 @@ import shlex
 import sqlite3
 from pathlib import Path
 
-from . import db as dbm, gitutil, indexer, mermaid, planner, tasks
+from . import db as dbm, gitutil, indexer, mermaid, planner, scope, tasks
 
 MAX_ATTEMPTS = 2            # total attempts per page
 CB_THRESHOLD = 3            # consecutive failures before aborting the run
@@ -570,6 +570,10 @@ def _consume_packet(db: sqlite3.Connection, out_dir: Path, rec: dict,
             target,
             {**page, "title": ""} if ctx.get("retitle") else page,
             planned)
+        if not verrs and not is_tr:  # a translation keeps the links it finds
+            verrs = scope.page_errors(
+                target.read_text(errors="replace"), scope.saved(db),
+                dbm.get_state(db, "repo_root"))
         errs = verrs or errs
     tasks.write_log(out_dir, rec["id"], not errs,
                     "\n".join(errs) if errs else final)
@@ -733,6 +737,8 @@ def _issue_packet(db: sqlite3.Connection, out_dir: Path, repo: Path,
         name = "page_section.md" if page["kind"] in ("section", "index") \
             else "page_leaf.md"
         prompt = planner.render_template(name, ctx, lang)
+    if not is_tr:  # a translation reads no source files
+        prompt += planner.scope_rule(db, lang)
     prev = flow["error_lists"].get(pid)
     if prev:
         prompt += _feedback_appendix(

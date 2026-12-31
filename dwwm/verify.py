@@ -6,7 +6,7 @@ import sqlite3
 from pathlib import Path
 
 from . import db as dbm
-from . import mermaid
+from . import mermaid, scope
 from .generator import is_wiki_url_link
 
 
@@ -97,6 +97,14 @@ def verify(out_dir: str | Path, db: sqlite3.Connection) -> list[str]:
                           (src,)).fetchone() is not None
         if not exists:
             problems.append(f"page {pid}: source file {src} missing from repo")
+
+    # 3b. A wiki with a source scope names no file outside it.
+    includes = scope.saved(db)
+    for p in pages:
+        f = out_dir / p["file"]
+        if includes and f.is_file():
+            problems += [f"{p['id']}: {e}" for e in scope.page_errors(
+                f.read_text(errors="replace"), includes, repo_root)]
 
     # 4. Leaf/section pages carry diagrams.
     for p in pages:
