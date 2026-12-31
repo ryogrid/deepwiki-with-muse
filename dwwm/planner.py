@@ -7,7 +7,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from . import carryover, db as dbm, gitutil, indexer, tasks
+from . import carryover, db as dbm, gitutil, indexer, scope, tasks
 
 # Prompt templates live per output language: prompts/<lang>/<name>.
 PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
@@ -38,9 +38,20 @@ class _SafeDict(dict):
         return "{" + key + "}"
 
 
+def scope_rule(db: sqlite3.Connection, lang: str = dbm.DEFAULT_LANG) -> str:
+    """The rule appended to the prompts of a wiki with a source scope
+    (prompts/<lang>/scope.md); empty for a wiki of the whole repository."""
+    includes = scope.saved(db)
+    if not includes:
+        return ""
+    return "\n\n" + (PROMPTS_DIR / lang / "scope.md").read_text().format(
+        scope="\n".join(f"- `{i}`" for i in includes))
+
+
 def repo_digest(repo: str | Path, db: sqlite3.Connection) -> str:
     """Bounded textual digest of the repo for the planning prompt."""
     repo = Path(repo)
+    includes = scope.saved(db)
     parts: list[str] = []
 
     # Directory tree (depth <=3) + per-dir stats from the DB.
@@ -88,14 +99,14 @@ def repo_digest(repo: str | Path, db: sqlite3.Connection) -> str:
     for name in ("go.mod", "package.json", "pyproject.toml", "Cargo.toml",
                  "setup.py", "Makefile"):
         f = repo / name
-        if f.is_file():
+        if f.is_file() and scope.contains(name, includes):
             head = "\n".join(f.read_text(errors="replace").splitlines()[:30])
             parts.append(f"\n## {name} (first 30 lines)\n```\n{head}\n```")
 
     # README head.
     for name in ("README.md", "README", "readme.md"):
         f = repo / name
-        if f.is_file():
+        if f.is_file() and scope.contains(name, includes):
             head = "\n".join(f.read_text(errors="replace").splitlines()[:80])
             parts.append(f"\n## README (first 80 lines)\n{head}")
             break
@@ -203,6 +214,7 @@ def apply_structure(db: sqlite3.Connection, obj: dict,
     """Replace the page tree in the DB from a validated structure object.
     `title_lang` is the language the plan's titles are written in.
     Parents are inserted before children so the self-referencing FK holds."""
+    includes = scope.saved(db)
     db.execute("DELETE FROM page_sources")
     db.execute("DELETE FROM pages")
     ordered = sorted(obj["pages"],
@@ -216,8 +228,9 @@ def apply_structure(db: sqlite3.Connection, obj: dict,
         )
     for p in obj["pages"]:
         for src in p.get("sources", []):
-            if indexer.is_test_file(src):
-                continue  # test code is out of scope, whatever the plan says
+            if indexer.is_test_file(src) \
+                    or not scope.contains(src, includes):
+                continue  # out of scope, whatever the plan says
             db.execute(
                 "INSERT OR IGNORE INTO page_sources(page_id,src) VALUES(?,?)",
                 (p["id"], src),
@@ -378,7 +391,8 @@ def plan(repo: str | Path, out_dir: str | Path, db: sqlite3.Connection,
         "blob_base": blob,
         "existing_structure": carryover.describe(snap),
     }
-    prompt = render_template("plan_structure.md", ctx, lang)
+    prompt = render_template("plan_structure.md", ctx, lang) \
+        + scope_rule(db, lang)
     if attempt > 1:
         prompt += ("\n\nIMPORTANT: your previous response was not a valid "
                    "structure:\n\n"

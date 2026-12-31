@@ -105,7 +105,8 @@ scan → plan → generate → verify          (dwwm run / make wiki)
 ```
 
 1. **scan** — walks the repo (respecting `.git`/`vendor`/`node_modules`
-   excludes plus `--exclude`), hashes files, and builds a dependency edge set
+   excludes plus `--exclude`, and only inside `--include` paths when
+   given), hashes files, and builds a dependency edge set
    in `<OUT>/.dwwm/wiki.db` (SQLite). Go repos get a real import graph; other
    languages fall back to file-level change mapping. No task packets.
    **Test code is out of scope:** Go `*_test.go` files are never indexed,
@@ -255,6 +256,38 @@ so a Japanese wiki is never silently translated back.
   The language of each page is tracked, so an interrupted switch is
   finished by the next run.
 
+## Source scope
+
+`--include PATH` (on `scan` / `run`, repeatable) limits the wiki to some
+files or directories of the repository, given relative to its root:
+
+```bash
+./scripts/run_wiki.sh run --repo https://github.com/owner/repo \
+    --include src --include scripts --include Makefile
+# or: make wiki REPO=... EXTRA="--include src --include scripts"
+```
+
+- **Only these paths are used.** Files outside them are not indexed, never
+  become page sources, stay out of the planning digest (including the README
+  and manifests such as `go.mod`) and do not count as changes on `update`.
+  Built-in and `--exclude` excludes still apply inside the scope.
+- **Subagents are told to stay inside.** The snapshot on disk is still the
+  whole commit, so the scope is a rule in every planning, page and triage
+  packet (`prompts/<lang>/scope.md`), not a file-system barrier. A page whose
+  source block or GitHub links name a file outside is rejected and retried,
+  and `verify` reports one.
+- **The scope is remembered** in the wiki state. `update`, and `run` without
+  `--include`, keep to it; there is nothing to repeat.
+- **Changing it:** `run --include ...` with the new list replaces the old
+  one, and `run --include .` goes back to the whole repository. The page tree
+  is re-planned, pages that name files outside the new scope are
+  regenerated, and the others are carried over. `update` does not take the
+  option.
+- A path that is not in the repository, or holds no indexable file, is an
+  error. If a remembered path disappears later, the run only warns.
+- For Go repositories the driver still reads the module name from `go.mod` to
+  match imports between files in scope.
+
 ## Configuration
 
 Flags:
@@ -268,6 +301,7 @@ Flags:
 | `--dep-depth` | 1 | Go reverse-import depth for update triage candidates (hints, not auto-regenerated) |
 | `--lang` | `en` (new wiki) / the wiki's current language | output language: `en` \| `ja`. File names are always English. See [Output language](#output-language) |
 | `--exclude` | built-ins | extra dir names to skip, repeatable; applied at scan time (`scan` / `run`) and reused by `update` |
+| `--include` | whole repository / the wiki's current scope | limit the wiki to these files or directories, repeatable (`scan` / `run`); kept by every later command. See [Source scope](#source-scope) |
 
 ## Testing
 

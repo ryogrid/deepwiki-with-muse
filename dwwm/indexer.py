@@ -7,9 +7,10 @@ import json
 import os
 import re
 import sqlite3
+import sys
 from pathlib import Path
 
-from . import gitutil
+from . import gitutil, scope
 
 LANG_BY_EXT = {
     ".go": "go", ".py": "python", ".pyi": "python",
@@ -82,13 +83,21 @@ def is_excluded(rel: Path, out_dir: Path | None, extra: set[str]) -> bool:
 
 def scan(repo: str | Path, db: sqlite3.Connection,
          out_dir: str | Path | None = None,
-         excludes: set[str] | None = None) -> dict:
+         excludes: set[str] | None = None,
+         includes: list[str] | None = None) -> dict:
     """Walk `repo`, upsert file rows, prune vanished files, extract deps.
 
     `out_dir`, if it lives inside the repo, is excluded from indexing.
+    `includes` (see scope.normalize) limits the index to those paths and is
+    saved for later scans; None reuses the saved scope. A new scope naming a
+    path without any indexable file raises scope.ScopeError and changes
+    nothing.
     """
     repo = Path(repo).resolve()
     extra = set(excludes or set())
+    new_scope = includes is not None
+    if includes is None:
+        includes = scope.saved(db)
 
     out_rel = None
     if out_dir is not None:
@@ -108,7 +117,8 @@ def scan(repo: str | Path, db: sqlite3.Connection,
         )
         for name in sorted(files):
             rel = rel_root / name
-            if is_excluded(rel, out_rel, extra):
+            if is_excluded(rel, out_rel, extra) \
+                    or not scope.contains(rel, includes):
                 continue
             fpath = Path(root) / name
             try:
@@ -132,6 +142,15 @@ def scan(repo: str | Path, db: sqlite3.Connection,
             )
             n_files += 1
 
+    unmatched = [i for i in includes
+                 if not any(scope.contains(p, [i]) for p in seen)]
+    if unmatched:
+        msg = "no indexable file under --include " + ", ".join(unmatched)
+        if new_scope:
+            db.rollback()
+            raise scope.ScopeError(msg)
+        print(f"warning: {msg}", file=sys.stderr)
+
     # Prune files that no longer exist in the (possibly pinned) tree.
     # page_sources rows are kept: they are the page→source coverage map — a
     # file absent from this scan may return in a later commit, and its page
@@ -153,6 +172,8 @@ def scan(repo: str | Path, db: sqlite3.Connection,
     from .db import set_state
     set_state(db, "last_scanned_sha", sha)
     set_state(db, "excludes", json.dumps(sorted(extra)))
+    if new_scope:
+        set_state(db, scope.STATE_KEY, json.dumps(includes))
     db.commit()
     return {"files": n_files, "pruned": len(stale), "sha": sha}
 
